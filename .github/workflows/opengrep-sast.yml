@@ -1,0 +1,73 @@
+name: Opengrep SAST Security Gate
+
+on:
+  push:
+    branches: [ "main", "feature/**" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Opengrep CLI
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | sh
+          echo "$HOME/.opengrep/cli/latest" >> "$GITHUB_PATH"
+
+      - name: Run Opengrep scan (JSON report)
+        shell: bash
+        run: |
+          opengrep scan \
+            --config p/security-audit \
+            --exclude ".git" \
+            --exclude "node_modules" \
+            --exclude "venv" \
+            --exclude ".venv" \
+            --json \
+            -o opengrep-report.json \
+            .
+
+      - name: Security Gate (fail on CWE findings)
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+
+          with open("opengrep-report.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          results = data.get("results", [])
+          blocking = []
+
+          for item in results:
+              extra = item.get("extra", {})
+              severity = str(extra.get("severity", "")).upper()
+              cwe = extra.get("metadata", {}).get("cwe", [])
+              if isinstance(cwe, str):
+                  cwe = [cwe]
+
+              if cwe and severity in ("ERROR", "CRITICAL", "HIGH"):
+                  blocking.append((item.get("check_id"), severity, cwe, item.get("path"), item.get("start", {}).get("line")))
+
+          print(f"Total findings: {len(results)}, CWE blocking findings: {len(blocking)}")
+          for check_id, severity, cwe, path, line in blocking:
+              print(f"[BLOCK] {severity} | {cwe} | {path}:{line} | {check_id}")
+
+          if blocking:
+              sys.exit(1)
+          EOF
+
+      - name: Upload SAST report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opengrep-sast-report
+          path: opengrep-report.json
