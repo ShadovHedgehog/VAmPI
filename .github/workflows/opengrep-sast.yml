@@ -2,9 +2,9 @@ name: Opengrep SAST Security Gate
 
 on:
   push:
-    branches: [ "main", "feature/**" ]
+    branches: [ "master", "main", "feature/**" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "master", "main" ]
 
 permissions:
   contents: read
